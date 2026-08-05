@@ -177,4 +177,4 @@ This project is licensed under the **GPL-3.0 License**. See the [LICENSE](LICENS
 ## 🔗 Related Links
 
 - **Android App Repository**: [https://github.com/CodeBorisDev/AudioStream-Android](https://github.com/CodeBorisDev/AudioStream-Android)
-- **Windows Server README**: [AudioStream Server Documentation](../AudioStream%20Server/README.md)
+- **Windows Server README**: [AudioStream Server Documentation](https://github.com/CodeBorisDev/AudioStream/blob/main/README.md)
