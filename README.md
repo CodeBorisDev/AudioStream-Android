@@ -61,7 +61,7 @@ AudioStream Client transforms your phone into a high-fidelity wireless headset, 
 AudioStream Mobile Client requires the **AudioStream Windows Desktop Server** to stream audio from your PC.
 
 - **Desktop Server GitHub Repository**: [CodeBorisDev/AudioStream](https://github.com/CodeBorisDev/AudioStream)
-- **Desktop Server Documentation**: See [AudioStream Server README](../AudioStream%20Server/README.md) for server installation and usage.
+- **Desktop Server Documentation**: See [AudioStream Server README](https://github.com/CodeBorisDev/AudioStream/blob/main/README.md) for server installation and usage.
 
 ---
 
