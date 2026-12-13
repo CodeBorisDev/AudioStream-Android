@@ -2,6 +2,7 @@ package me.salman.audiostream.core.audio.buffer
 
 import me.salman.audiostream.core.audio.model.AudioPacket
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class ReceivedPacketQueue(
     capacity: Int = 200
@@ -14,6 +15,15 @@ class ReceivedPacketQueue(
 
     fun poll(): AudioPacket? {
         return queue.poll()
+    }
+
+    fun poll(timeoutMs: Long): AudioPacket? {
+        return try {
+            queue.poll(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        }
     }
 
     fun clear() {

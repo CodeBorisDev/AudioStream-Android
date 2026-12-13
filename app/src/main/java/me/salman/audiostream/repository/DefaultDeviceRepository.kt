@@ -11,6 +11,7 @@ import me.salman.audiostream.core.AppContainer
 import me.salman.audiostream.core.network.connection.ConnectionManager
 import me.salman.audiostream.core.network.discovery.DiscoveryManager
 import me.salman.audiostream.core.storage.JsonStorageManager
+import me.salman.audiostream.model.ConnectionMode
 import me.salman.audiostream.model.Device
 import me.salman.audiostream.model.DeviceType
 import me.salman.audiostream.model.LogLevel
@@ -51,20 +52,30 @@ class DefaultDeviceRepository(
 
     init {
         val initial = _selectedDevice.value
-        if (initial != null && connectionManager != null) {
-            connectionManager.setTargetServer(initial.ipAddress, initial.port, initial.name)
-            
+        val settings = AppContainer.settingsRepository.settings.value
+        if (connectionManager != null) {
+            connectionManager.setConnectionMode(settings.connectionMode)
+            if (initial != null) {
+                connectionManager.setTargetServer(initial.ipAddress, initial.port, initial.name)
+            }
+
             // Auto Connect functionality on startup if enabled in settings
             scope.launch {
-                val settings = AppContainer.settingsRepository.settings.value
                 if (settings.autoConnect) {
-                    AppContainer.logManager.log("[Auto Connect] Initiating startup connection to ${initial.name} (${initial.ipAddress}:${initial.port})", LogLevel.INFO)
-                    connectionManager.connect(initial.ipAddress, initial.port, initial.name)
+                    if (settings.connectionMode == ConnectionMode.USB_DIRECT) {
+                        AppContainer.logManager.log("[Auto Connect] Initiating startup USB Direct connection to 127.0.0.1:${settings.serverPort}", LogLevel.INFO)
+                        connectionManager.connectUsbDirect(settings.serverPort)
+                    } else if (initial != null) {
+                        AppContainer.logManager.log("[Auto Connect] Initiating startup connection to ${initial.name} (${initial.ipAddress}:${initial.port})", LogLevel.INFO)
+                        connectionManager.connect(initial.ipAddress, initial.port, initial.name)
+                    }
                 }
             }
         }
-        scope.launch {
-            refreshDevices()
+        if (settings.connectionMode == ConnectionMode.WI_FI_UDP) {
+            scope.launch {
+                refreshDevices()
+            }
         }
     }
 
@@ -100,6 +111,7 @@ class DefaultDeviceRepository(
         _selectedDevice.value = selected
         persistDevices()
 
+        AppContainer.settingsRepository.updateSettings { it.copy(connectionMode = ConnectionMode.WI_FI_UDP) }
         AppContainer.logRepository.clearLogs()
         AppContainer.logManager.log("Selected & connecting to: ${selected.name} (${selected.ipAddress}:${selected.port})", LogLevel.INFO)
 
@@ -121,6 +133,7 @@ class DefaultDeviceRepository(
         _selectedDevice.value = newDeviceWithSelection
         persistDevices()
 
+        AppContainer.settingsRepository.updateSettings { it.copy(connectionMode = ConnectionMode.WI_FI_UDP) }
         AppContainer.logRepository.clearLogs()
         AppContainer.logManager.log("Added & connecting to: ${newDeviceWithSelection.name} (${newDeviceWithSelection.ipAddress}:${newDeviceWithSelection.port})", LogLevel.INFO)
 

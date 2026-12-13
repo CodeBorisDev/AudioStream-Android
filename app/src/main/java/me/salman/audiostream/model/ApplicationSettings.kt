@@ -10,5 +10,6 @@ data class ApplicationSettings(
     val volume: Float = 85f,
     val serverIp: String = "192.168.1.101",
     val serverPort: Int = 5000,
-    val timeoutSec: Int = 10
+    val timeoutSec: Int = 10,
+    val connectionMode: ConnectionMode = ConnectionMode.WI_FI_UDP
 )

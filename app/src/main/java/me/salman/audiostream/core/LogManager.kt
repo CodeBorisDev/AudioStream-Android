@@ -22,11 +22,15 @@ class LogManager(
             level = level
         )
         _logs.update { current ->
-            current + entry
+            (current + entry).takeLast(MAX_LOG_ENTRIES)
         }
     }
 
     fun clear() {
         _logs.value = emptyList()
+    }
+
+    companion object {
+        private const val MAX_LOG_ENTRIES = 150
     }
 }

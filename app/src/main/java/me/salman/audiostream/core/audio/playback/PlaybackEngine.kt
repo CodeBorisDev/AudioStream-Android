@@ -73,15 +73,17 @@ class PlaybackEngine(
         }
     }
 
-    fun write(pcmData: ShortArray, size: Int = pcmData.size): Int {
-        val track = audioTrack ?: return 0
+    fun write(pcmData: ShortArray, offset: Int = 0, size: Int = pcmData.size - offset): Int {
+        val track = audioTrack ?: return -1
+        if (size <= 0 || offset >= pcmData.size) return 0
         return try {
             val writeMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 AudioTrack.WRITE_NON_BLOCKING
             } else {
                 AudioTrack.WRITE_BLOCKING
             }
-            val written = track.write(pcmData, 0, size.coerceAtMost(pcmData.size), writeMode)
+            val safeSize = size.coerceAtMost(pcmData.size - offset)
+            val written = track.write(pcmData, offset, safeSize, writeMode)
             if (written < 0) {
                 playbackStatistics?.recordUnderrun()
                 logManager?.log("[AudioTrack Engine] Write underrun code: $written", LogLevel.WARNING)
@@ -89,7 +91,7 @@ class PlaybackEngine(
             written
         } catch (e: Exception) {
             playbackStatistics?.recordUnderrun()
-            0
+            -1
         }
     }
 

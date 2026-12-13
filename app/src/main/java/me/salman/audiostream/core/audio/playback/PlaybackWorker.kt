@@ -23,8 +23,9 @@ class PlaybackWorker(
     private val dedicatedDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(dedicatedDispatcher)
 
-    fun startWorker() {
+    fun startWorker(preBufferFrames: Int = 6) {
         stopWorker()
+        pcmQueue.clear()
         isWorking = true
         audioDeviceManager?.updateActiveDevice()
 
@@ -35,10 +36,17 @@ class PlaybackWorker(
                 Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             } catch (e: Exception) {}
 
-            // Pre-buffer cushion: wait until PCM queue reaches 6 frames (~120ms = 40% fill)
-            while (isWorking && pcmQueue.size() < 6) {
-                Thread.yield()
+            // Pre-buffer cushion before starting AudioTrack to prevent initial underrun
+            val targetPreBuffer = preBufferFrames.coerceIn(1, 10)
+            while (isWorking && pcmQueue.size() < targetPreBuffer) {
+                try {
+                    Thread.sleep(2L)
+                } catch (_: InterruptedException) {
+                    break
+                }
             }
+
+            if (!isWorking) return@launch
 
             if (!playbackEngine.start()) {
                 logManager?.log("[Playback Worker] Failed to start PlaybackEngine", LogLevel.ERROR)
@@ -46,20 +54,36 @@ class PlaybackWorker(
             }
 
             while (isWorking) {
-                val frame = pcmQueue.poll()
+                val frame = pcmQueue.poll(50L)
                 if (frame != null) {
                     val startTime = System.currentTimeMillis()
                     val sizeToWrite = if (frame.dataSize > 0) frame.dataSize else frame.pcmData.size
-                    val written = playbackEngine.write(frame.pcmData, sizeToWrite)
-                    val durationMs = (System.currentTimeMillis() - startTime).toFloat().coerceAtLeast(0.1f)
+                    var offset = 0
+                    var writeFailed = false
 
-                    if (written > 0) {
+                    while (isWorking && offset < sizeToWrite) {
+                        val written = playbackEngine.write(frame.pcmData, offset, sizeToWrite - offset)
+                        if (written > 0) {
+                            offset += written
+                        } else if (written == 0) {
+                            try {
+                                Thread.sleep(1L)
+                            } catch (_: InterruptedException) {
+                                writeFailed = true
+                                break
+                            }
+                        } else {
+                            writeFailed = true
+                            break
+                        }
+                    }
+
+                    val durationMs = (System.currentTimeMillis() - startTime).toFloat().coerceAtLeast(0.1f)
+                    if (!writeFailed && offset > 0) {
                         playbackStatistics.recordFramePlayed(durationMs, pcmQueue.size())
-                    } else {
+                    } else if (writeFailed) {
                         playbackStatistics.recordFrameDropped()
                     }
-                } else {
-                    Thread.yield()
                 }
             }
         }
@@ -73,6 +97,8 @@ class PlaybackWorker(
         if (isWorking) {
             isWorking = false
             workerJob?.cancel()
+            workerJob = null
+            pcmQueue.clear()
             playbackEngine.stop()
             logManager?.log("[Playback Worker] AudioTrack playback worker stopped", LogLevel.INFO)
         }

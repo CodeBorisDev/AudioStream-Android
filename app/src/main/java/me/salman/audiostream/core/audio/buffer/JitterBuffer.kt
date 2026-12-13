@@ -18,8 +18,8 @@ class JitterBuffer(
     private var targetReservePackets = 4 // Target crisp 4-packet (~80ms) safety cushion
 
     fun setBufferDelay(delayMs: Long) {
-        this.bufferDelayMs = delayMs.coerceIn(40L, 200L)
-        this.targetReservePackets = (bufferDelayMs / 20).toInt().coerceIn(3, 8)
+        this.bufferDelayMs = delayMs.coerceIn(20L, 200L)
+        this.targetReservePackets = (bufferDelayMs / 20).toInt().coerceIn(1, 8)
     }
 
     @Synchronized

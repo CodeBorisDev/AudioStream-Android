@@ -1,6 +1,7 @@
 package me.salman.audiostream.core.storage
 
 import me.salman.audiostream.model.ApplicationSettings
+import me.salman.audiostream.model.ConnectionMode
 import me.salman.audiostream.model.Device
 import me.salman.audiostream.model.DeviceType
 import org.json.JSONArray
@@ -22,6 +23,7 @@ object JsonStorageManager {
                 put("serverIp", settings.serverIp)
                 put("serverPort", settings.serverPort)
                 put("timeoutSec", settings.timeoutSec)
+                put("connectionMode", settings.connectionMode.name)
             }
             file.writeText(json.toString(2), Charsets.UTF_8)
         } catch (e: Exception) {
@@ -34,6 +36,8 @@ object JsonStorageManager {
         return try {
             val text = file.readText(Charsets.UTF_8)
             val json = JSONObject(text)
+            val modeStr = json.optString("connectionMode", ConnectionMode.WI_FI_UDP.name)
+            val mode = try { ConnectionMode.valueOf(modeStr) } catch (_: Exception) { ConnectionMode.WI_FI_UDP }
             ApplicationSettings(
                 darkTheme = json.optBoolean("darkTheme", true),
                 autoConnect = json.optBoolean("autoConnect", false),
@@ -44,7 +48,8 @@ object JsonStorageManager {
                 volume = json.optDouble("volume", 85.0).toFloat(),
                 serverIp = json.optString("serverIp", "192.168.1.101"),
                 serverPort = json.optInt("serverPort", 5000),
-                timeoutSec = json.optInt("timeoutSec", 10)
+                timeoutSec = json.optInt("timeoutSec", 10),
+                connectionMode = mode
             )
         } catch (e: Exception) {
             ApplicationSettings()

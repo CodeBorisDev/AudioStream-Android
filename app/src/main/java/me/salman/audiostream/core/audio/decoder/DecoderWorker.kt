@@ -31,6 +31,7 @@ class DecoderWorker(
 
     fun startWorker() {
         stopWorker()
+        packetQueue.clear()
         isWorking = true
         opusDecoder.initialize()
         decoderStatistics.setRunning(true)
@@ -43,22 +44,22 @@ class DecoderWorker(
             } catch (e: Exception) {}
 
             while (isWorking) {
-                val packet = packetQueue.poll()
+                val packet = packetQueue.poll(50L)
                 if (packet != null) {
                     val startTime = System.currentTimeMillis()
                     val decodedPcm = opusDecoder.decode(packet.payload)
                     val decodeLatency = (System.currentTimeMillis() - startTime).toFloat().coerceAtLeast(0.1f)
 
-                    if (decodedPcm != null && decodedPcm.isNotEmpty()) {
-                        val frame = PCMFrame()
-                        frame.copyFrom(decodedPcm, decodedPcm.size, packet.timestamp)
-                        pcmQueue.offer(frame)
-                        decoderStatistics.recordFrameDecoded(decodeLatency, pcmQueue.fillPercentage(), packetQueue.size())
+                    if (decodedPcm != null) {
+                        if (decodedPcm.isNotEmpty()) {
+                            val frame = PCMFrame()
+                            frame.copyFrom(decodedPcm, decodedPcm.size, packet.timestamp)
+                            pcmQueue.offer(frame)
+                            decoderStatistics.recordFrameDecoded(decodeLatency, pcmQueue.fillPercentage(), packetQueue.size())
+                        }
                     } else {
                         decoderStatistics.recordDecodeError()
                     }
-                } else {
-                    Thread.yield()
                 }
             }
         }
@@ -69,6 +70,7 @@ class DecoderWorker(
             isWorking = false
             workerJob?.cancel()
             workerJob = null
+            packetQueue.clear()
             opusDecoder.release()
             decoderStatistics.setRunning(false)
             logManager?.log("[Decoder Worker] Opus decoder worker stopped", LogLevel.INFO)

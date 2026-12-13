@@ -1,6 +1,7 @@
 package me.salman.audiostream.core.audio.pcm
 
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class PCMFrameQueue(
     private val capacity: Int = 15
@@ -16,6 +17,15 @@ class PCMFrameQueue(
 
     fun poll(): PCMFrame? {
         return queue.poll()
+    }
+
+    fun poll(timeoutMs: Long): PCMFrame? {
+        return try {
+            queue.poll(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        }
     }
 
     fun clear() {

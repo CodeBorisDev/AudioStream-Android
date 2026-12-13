@@ -16,7 +16,6 @@ class OpusDecoder(
     @Volatile private var isInitialized = false
     @Volatile private var isReleased = false
 
-    private val pcmBuffer = ShortArray(960 * channels)
     private val silenceBuffer = ShortArray(960 * channels)
     private var lastSampleLeft: Short = 0
     private var lastSampleRight: Short = 0
@@ -30,6 +29,7 @@ class OpusDecoder(
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, sampleRate, channels)
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
 
+            // Standard RFC 7845 OpusHead header for 48kHz stereo
             val csd0 = byteArrayOf(
                 0x4F, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64,
                 1,
@@ -57,89 +57,101 @@ class OpusDecoder(
             logManager?.log("[Opus Decoder] Native MediaCodec Opus decoder initialized (48kHz stereo)", LogLevel.SUCCESS)
             true
         } catch (e: Exception) {
-            logManager?.log("[Opus Decoder] Direct PCM stream decoder active: ${e.localizedMessage}", LogLevel.WARNING)
+            logManager?.log("[Opus Decoder] Failed to initialize MediaCodec Opus decoder: ${e.localizedMessage}", LogLevel.ERROR)
             isInitialized = false
             false
         }
     }
 
+    /**
+     * Decodes a compressed Opus packet into 16-bit stereo PCM samples.
+     * Returns an empty ShortArray if the codec is priming/waiting for output, or null on decode failure.
+     */
     @Synchronized
     fun decode(opusData: ByteArray): ShortArray? {
         if (isReleased) return null
         if (opusData.isEmpty()) return getFadeOutSilenceBuffer()
 
-        if (opusData.size >= 1200) {
-            return decodeRawOrSilentPcm(opusData)
-        }
-
         if (!isInitialized || mediaCodec == null) {
-            if (!initialize()) return decodeRawOrSilentPcm(opusData)
+            if (!initialize()) return null
         }
 
-        val codec = mediaCodec ?: return decodeRawOrSilentPcm(opusData)
+        val codec = mediaCodec ?: return null
 
         try {
-            val inputIndex = codec.dequeueInputBuffer(2000L)
+            // Drain any pending output first if input queue is currently full
+            var inputIndex = codec.dequeueInputBuffer(5000L)
+            if (inputIndex < 0) {
+                drainAvailableOutput(codec, 1000L)
+                inputIndex = codec.dequeueInputBuffer(5000L)
+            }
+
             if (inputIndex >= 0) {
                 val inputBuffer = codec.getInputBuffer(inputIndex)
                 if (inputBuffer != null && inputBuffer.remaining() >= opusData.size) {
                     inputBuffer.clear()
                     inputBuffer.put(opusData)
-                    codec.queueInputBuffer(inputIndex, 0, opusData.size, System.nanoTime() / 1000, 0)
+                    codec.queueInputBuffer(inputIndex, 0, opusData.size, System.nanoTime() / 1000L, 0)
                 }
             }
 
-            val bufferInfo = MediaCodec.BufferInfo()
-            var outputIndex = codec.dequeueOutputBuffer(bufferInfo, 2000L)
-
-            while (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || outputIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
-                outputIndex = codec.dequeueOutputBuffer(bufferInfo, 5000L)
-            }
-
-            if (outputIndex >= 0) {
-                val outputBuffer = codec.getOutputBuffer(outputIndex)
-                if (outputBuffer != null && bufferInfo.size > 0 && outputBuffer.remaining() >= bufferInfo.size) {
-                    outputBuffer.position(bufferInfo.offset)
-                    outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
-
-                    val shortsNeeded = bufferInfo.size / 2
-                    val exactShorts = ShortArray(shortsNeeded)
-                    outputBuffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(exactShorts, 0, shortsNeeded)
-                    codec.releaseOutputBuffer(outputIndex, false)
-
-                    if (shortsNeeded >= 2) {
-                        lastSampleLeft = exactShorts[shortsNeeded - 2]
-                        lastSampleRight = exactShorts[shortsNeeded - 1]
-                    }
-                    return exactShorts
-                }
-                codec.releaseOutputBuffer(outputIndex, false)
-            }
+            return drainAvailableOutput(codec, 5000L)
         } catch (t: Throwable) {
+            logManager?.log("[Opus Decoder] Decode error, resetting MediaCodec: ${t.localizedMessage}", LogLevel.WARNING)
             isInitialized = false
             releaseInternal()
+            return null
         }
-
-        return decodeRawOrSilentPcm(opusData)
     }
 
-    private fun decodeRawOrSilentPcm(opusData: ByteArray): ShortArray {
-        return try {
-            if (opusData.size >= 128 && opusData.size % 2 == 0) {
-                val sampleShorts = opusData.size / 2
-                val exactShorts = ShortArray(sampleShorts)
-                ByteBuffer.wrap(opusData).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(exactShorts, 0, sampleShorts)
-                if (sampleShorts >= 2) {
-                    lastSampleLeft = exactShorts[sampleShorts - 2]
-                    lastSampleRight = exactShorts[sampleShorts - 1]
+    private fun drainAvailableOutput(codec: MediaCodec, firstTimeoutUs: Long): ShortArray {
+        val bufferInfo = MediaCodec.BufferInfo()
+        val chunks = mutableListOf<ShortArray>()
+        var totalShorts = 0
+        var timeoutUs = firstTimeoutUs
+
+        while (true) {
+            val outputIndex = codec.dequeueOutputBuffer(bufferInfo, timeoutUs)
+            when {
+                outputIndex >= 0 -> {
+                    val outputBuffer = codec.getOutputBuffer(outputIndex)
+                    if (outputBuffer != null && bufferInfo.size > 0 && outputBuffer.remaining() >= bufferInfo.size) {
+                        outputBuffer.position(bufferInfo.offset)
+                        outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
+
+                        val shortsNeeded = bufferInfo.size / 2
+                        val chunk = ShortArray(shortsNeeded)
+                        outputBuffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(chunk, 0, shortsNeeded)
+                        chunks.add(chunk)
+                        totalShorts += shortsNeeded
+
+                        if (shortsNeeded >= 2) {
+                            lastSampleLeft = chunk[shortsNeeded - 2]
+                            lastSampleRight = chunk[shortsNeeded - 1]
+                        }
+                    }
+                    codec.releaseOutputBuffer(outputIndex, false)
+                    // Subsequent drains should be non-blocking
+                    timeoutUs = 0L
                 }
-                exactShorts
-            } else {
-                getFadeOutSilenceBuffer()
+                outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED ||
+                    outputIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> {
+                    timeoutUs = 2000L
+                }
+                else -> break
             }
-        } catch (e: Exception) {
-            getFadeOutSilenceBuffer()
         }
+
+        if (chunks.isEmpty()) return ShortArray(0)
+        if (chunks.size == 1) return chunks[0]
+
+        val combined = ShortArray(totalShorts)
+        var offset = 0
+        for (chunk in chunks) {
+            System.arraycopy(chunk, 0, combined, offset, chunk.size)
+            offset += chunk.size
+        }
+        return combined
     }
 
     private fun getFadeOutSilenceBuffer(): ShortArray {
